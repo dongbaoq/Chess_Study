@@ -25,8 +25,8 @@ async function load(relative){
 async function get(relative){const module=await load(relative);if(module.status==='linked')await module.evaluate();return module.namespace;}
 const clone=value=>JSON.parse(JSON.stringify(value));
 
-test('deleting a repertoire branch truncates saved lines and preserves folder records and unrelated paths',async()=>{
- const {deleteOpeningContinuation}=await get('library-actions.js');
+test('deleting moves after the current position preserves folder records and unrelated paths',async()=>{
+ const {deleteOpeningContinuations}=await get('library-actions.js');
  const folders=[
   {id:'root',side:'white',parentId:null,name:'Open games',line:'1. e4',note:'Keep root note',moveSymbols:{e4:'!'},blunders:[{moves:['e4','e5','Nf3'],text:'Keep warning'}],extra:{future:true},games:[]},
   {id:'child',side:'white',parentId:'root',name:'Spanish',line:'1. e4 e5 2. Nf3 Nc6',note:'Keep child note',openingVariations:[
@@ -38,12 +38,12 @@ test('deleting a repertoire branch truncates saved lines and preserves folder re
   {id:'other',side:'white',parentId:null,name:'Queen pawn',line:'1. d4 d5',games:[]},
  ];
  const before=clone(folders);
- const result=deleteOpeningContinuation(folders,['root','child'],['e4','e5']);
+ const result=deleteOpeningContinuations(folders,['root','child'],['e4','e5']);
  assert.equal(JSON.stringify(result),JSON.stringify({ok:true,changed:true}));
  assert.equal(folders[0].line,before[0].line);
- assert.equal(folders[1].line,'1. e4');
+ assert.equal(folders[1].line,'1. e4 e5');
  assert.deepEqual(folders[1].openingVariations,[
-  {moves:['e4'],source:'study'},
+  {moves:['e4','e5'],source:'study'},
   {moves:['e4','c5','Nf3']},
   {futureFormat:{keep:true}}
  ]);
@@ -55,39 +55,42 @@ test('deleting a repertoire branch truncates saved lines and preserves folder re
 });
 
 test('an unreadable variation field blocks deletion without mutating the library',async()=>{
- const {deleteOpeningContinuation}=await get('library-actions.js');
+ const {deleteOpeningContinuations}=await get('library-actions.js');
  const folders=[{id:'root',line:'1. e4 e5',openingVariations:{unknown:'format'},games:[]}];
  const before=clone(folders);
- const result=deleteOpeningContinuation(folders,['root'],['e4']);
+ const result=deleteOpeningContinuations(folders,['root'],['e4']);
  assert.equal(result.ok,false);
  assert.deepEqual(folders,before);
 });
 
-test('the app rolls branch deletion back when saving fails',async()=>{
- const {deleteOpeningContinuation}=await get('library-actions.js');
+test('the app rolls continuation deletion back when saving fails',async()=>{
+ const {deleteOpeningContinuations}=await get('library-actions.js');
  const source=fs.readFileSync(path.join(root,'app.js'),'utf8');
- const handler=source.split('\n').find(line=>line.startsWith('function removeOpeningContinuation('));
+ const handler=source.split('\n').find(line=>line.startsWith('function removeOpeningContinuations('));
  assert.ok(handler);
- const folders=[{id:'root',line:'1. e4 e5',note:'Keep note',games:[]}],saved=false;
+ const folders=[{id:'root',line:'1. e4 e5 2. Nf3',note:'Keep note',games:[]}];
  let restored=false;
  const context={
-  folders,gameId:null,storageBlocked:false,engine:{moves:[],index:0},
+  folders,storageBlocked:false,engine:{moves:['e4','e5'],index:1},currentMoveTree:{openingFolderIds:['root']},
+  currentGame:()=>null,hasOpeningContinuations:()=>true,formatLine:moves=>moves.join(' '),
+  currentFolder:()=>({name:'Open games'}),
+  confirmAction:(title,description,label,action)=>action(),
+  setPosition:()=>true,
   saveCheckpoint:()=>true,
   captureLibraryState:()=>({folders:clone(context.folders)}),
-  deleteOpeningContinuation,
-  startsWithMoves:()=>false,
-  save:()=>saved,
+  deleteOpeningContinuations,
+  save:()=>false,
   restoreLibraryState:state=>{context.folders=state.folders;restored=true},
-  updateMatch(){},render(){},toast(){}
+  updateMatch(){},render(){},toast(){},showStorageFailure(){}
  };
  vm.runInContext(handler,vm.createContext(context));
- context.removeOpeningContinuation({moves:['e4'],folderIds:['root']});
- assert.equal(context.folders[0].line,'1. e4 e5');
+ context.removeOpeningContinuations();
+ assert.equal(context.folders[0].line,'1. e4 e5 2. Nf3');
  assert.equal(context.folders[0].note,'Keep note');
  assert.equal(restored,true);
 });
 
-test('the tree marks only saved repertoire moves as deletable',async()=>{
+test('the tree exposes the selected opening family for scoped continuation deletion',async()=>{
  const {buildMoveTree}=await get('move-tree.js');
  const tree=buildMoveTree({
   folders:[{id:'root',name:'Open games',side:'white',parentId:null,line:'1. e4 e5',openingVariations:[{moves:['e4','c5']}]}],
@@ -95,32 +98,23 @@ test('the tree marks only saved repertoire moves as deletable',async()=>{
  });
  const child=(node,san)=>node.children.find(move=>move.san===san);
  assert.equal(JSON.stringify(tree.openingFolderIds),JSON.stringify(['root']));
- assert.equal(child(child(tree,'e4'),'e5').isOpening,true);
- assert.equal(child(child(tree,'e4'),'c5').isOpening,true);
- assert.equal(child(tree,'d4').isOpening,undefined);
+ assert.ok(child(child(tree,'e4'),'e5'));
+ assert.ok(child(child(tree,'e4'),'c5'));
+ assert.ok(child(tree,'d4'));
 });
 
-test('right-clicking a saved opening move offers deletion of its continuation',async()=>{
+test('the opening explorer explains the visible delete-after-moves control',async()=>{
  const {createMoveTreeView}=await get('move-tree-view.js');
- const handlers={};
  const container={
   innerHTML:'',
-  addEventListener(name,handler){handlers[name]=handler},
+  addEventListener(){},
   removeEventListener(){},
   querySelectorAll(){return[]},
   querySelector(){return null},
   contains(){return true}
  };
- let deleted=null;
- const view=createMoveTreeView({container,onDeleteOpening:payload=>{deleted=payload}});
- const move={san:'e4',ply:1,moves:['e4'],children:[],folders:[],blunders:[],isOpening:true};
- view.render({san:null,ply:0,moves:[],children:[move],folders:[],blunders:[],gameMode:false,openingFolderIds:['root']});
- const button={dataset:{treeNode:'1'},closest(){return this},after(menu){this.menu=menu;menu.isConnected=true},focus(){}};
- let prevented=false;
- handlers.contextmenu({target:button,preventDefault(){prevented=true}});
- assert.equal(prevented,true);
- assert.equal(button.menu.textContent,'Delete opening from this move');
- button.menu.listeners.click({stopPropagation(){}});
- assert.equal(JSON.stringify(deleted),JSON.stringify({moves:['e4'],folderIds:['root']}));
+ const view=createMoveTreeView({container});
+ view.render({san:null,ply:0,moves:[],children:[],folders:[],blunders:[],gameMode:false});
+ assert.match(container.innerHTML,/Use Delete after moves to remove continuations from the current position/);
  view.destroy();
 });

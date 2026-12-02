@@ -3,22 +3,21 @@ import { matchOpening } from './opening-match.js';
 
 const isMovePrefix = (prefix, moves) => prefix.length <= moves.length && prefix.every((move, index) => move === moves[index]);
 
-/** Remove a saved opening branch while retaining its folders and other records. */
-export function deleteOpeningContinuation(folders, folderIds, prefix) {
+/** Remove saved moves after a position while retaining folders and other records. */
+export function deleteOpeningContinuations(folders, folderIds, prefix) {
   if (!Array.isArray(folders) || !Array.isArray(folderIds) || !folderIds.length) return {ok:false,error:'Opening repertoire unavailable.'};
-  if (!Array.isArray(prefix) || !prefix.length || !prefix.every(move => typeof move === 'string' && move.length)) return {ok:false,error:'The opening move line is invalid.'};
+  if (!Array.isArray(prefix) || !prefix.every(move => typeof move === 'string' && move.length)) return {ok:false,error:'The opening move line is invalid.'};
   const ids = new Set(folderIds);
   const targets = folders.filter(folder => ids.has(folder?.id));
   if (targets.length !== ids.size) return {ok:false,error:'Opening folder not found.'};
   if (targets.some(folder => folder.openingVariations !== undefined && !Array.isArray(folder.openingVariations))) {
     return {ok:false,error:'Saved opening lines could not be read; the original data was preserved.'};
   }
-  const parentLine = prefix.slice(0, -1);
   let changed = false;
   for (const folder of targets) {
     const parsed = parseLine(folder.line || '');
-    if (parsed.ok && isMovePrefix(prefix, parsed.moves)) {
-      folder.line = parentLine.length ? formatLine(parentLine) : '';
+    if (parsed.ok && parsed.moves.length > prefix.length && isMovePrefix(prefix, parsed.moves)) {
+      folder.line = prefix.length ? formatLine(prefix) : '';
       changed = true;
     }
     if (!Array.isArray(folder.openingVariations)) continue;
@@ -26,9 +25,9 @@ export function deleteOpeningContinuation(folders, folderIds, prefix) {
       const entry = folder.openingVariations[index];
       if (!entry || typeof entry !== 'object' || Array.isArray(entry) || !Array.isArray(entry.moves) || !entry.moves.every(move => typeof move === 'string' && move.length)) continue;
       const line = parseLine(formatLine(entry.moves));
-      if (!line.ok || !isMovePrefix(prefix, line.moves)) continue;
+      if (!line.ok || line.moves.length <= prefix.length || !isMovePrefix(prefix, line.moves)) continue;
       if (Object.keys(entry).every(key => key === 'moves')) folder.openingVariations.splice(index, 1);
-      else entry.moves = parentLine.slice();
+      else entry.moves = prefix.slice();
       changed = true;
     }
   }
