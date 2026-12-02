@@ -9,7 +9,7 @@ const escapeMoveTreeText = value => String(value ?? '').replace(/[&<>"']/g, char
  * render(root) accepts the output of buildMoveTree. Clicking a move calls
  * onNavigate({moves, folders, ply, san}), leaving navigation to the app.
  */
-export function createMoveTreeView({container, onNavigate = () => {}, onDeleteAnalysis = () => {}}) {
+export function createMoveTreeView({container, onNavigate = () => {}, onDeleteAnalysis = () => {}, onDeleteOpening = () => {}}) {
   if (!container) throw new Error('A move tree container is required.');
   let root = null, navigable = new Map();
   const collapsed = new Set();
@@ -24,7 +24,7 @@ export function createMoveTreeView({container, onNavigate = () => {}, onDeleteAn
     const symbol = Object.hasOwn(moveSymbolLabels,node.moveSymbol) ? node.moveSymbol : null;
     const hasNote=node.hasNote===true||(node.folders||[]).some(folder=>folder.hasNote);
     const label=`${number ? number+' ' : ''}${node.san || ''}${symbol ? ', '+moveSymbolLabels[symbol] : ''}${warnings.length ? ', marked blunder' : ''}${hasNote?', position has a note':''}${explanation ? ': '+explanation : ''}`;
-    const title=[explanation||(node.isAnalysis?'Show this position. Right-click to delete analysis moves.':'Show this position'),hasNote?'Position has a note':null].filter(Boolean).join('. ');
+    const title=[explanation||(node.isAnalysis?'Show this position. Right-click to delete analysis moves.':node.isOpening?'Show this position. Right-click to delete this opening branch.':'Show this position'),hasNote?'Position has a note':null].filter(Boolean).join('. ');
     navigable.set(lookupId,node);
     const tag=(node.folders || []).map(folder => `<span class="move-tree-folder" title="Saved opening">${escapeMoveTreeText(folder.name)}</span>`).join('');
     return `<span class="move-tree-token">${number?`<span class="move-tree-number">${number}</span>`:''}<button type="button" class="move-tree-move ${node.isCurrent?'is-current':''} ${node.onGameLine?'is-game':''} ${node.isAnalysis?'is-analysis':''}" data-tree-node="${lookupId}" aria-label="${escapeMoveTreeText(label)}" ${node.isCurrent?'aria-current="step"':''} title="${escapeMoveTreeText(title)}">${escapeMoveTreeText(node.san || '')}${symbol?`<span class="move-tree-symbol symbol-${moveSymbolClasses[symbol]}" aria-hidden="true">${BOARD_SYMBOL_ICONS[symbol]}</span>`:''}${warnings.length&&symbol!=='??'?`<span class="move-tree-blunder" aria-hidden="true">${BOARD_SYMBOL_ICONS['??']}</span>`:''}${hasNote?'<sup class="move-tree-note-indicator" aria-hidden="true">✎</sup>':''}</button>${tag}</span>`;
@@ -107,7 +107,7 @@ export function createMoveTreeView({container, onNavigate = () => {}, onDeleteAn
     }
     appendChildren(root,0,true);
     const gameMode=!!root.gameMode;
-    container.innerHTML=`<div class="move-tree-heading"><div><span class="move-tree-overline">${gameMode?'GAME ANALYSIS':'OPENING EXPLORER'}</span><h2>${gameMode?'Moves you played':'Moves &amp; continuations'}</h2><p>${gameMode?'Right-click an analysis move to delete it and its continuations.':'Explore saved opening lines and continuations.'}</p></div></div><div class="move-tree-content" data-move-scroll="opening" aria-label="${gameMode?'Moves played in this game':'Saved moves and continuations'}">${start}${rows.length ? rows.join('') : '<p class="move-tree-empty">No moves recorded in this game.</p>'}</div>`;
+    container.innerHTML=`<div class="move-tree-heading"><div><span class="move-tree-overline">${gameMode?'GAME ANALYSIS':'OPENING EXPLORER'}</span><h2>${gameMode?'Moves you played':'Moves &amp; continuations'}</h2><p>${gameMode?'Right-click an analysis move to delete it and its continuations.':'Right-click a saved move to delete it and its continuations.'}</p></div></div><div class="move-tree-content" data-move-scroll="opening" aria-label="${gameMode?'Moves played in this game':'Saved moves and continuations'}">${start}${rows.length ? rows.join('') : '<p class="move-tree-empty">No moves recorded in this game.</p>'}</div>`;
     restoreScroll();
   }
   function click(event) {
@@ -136,19 +136,26 @@ export function createMoveTreeView({container, onNavigate = () => {}, onDeleteAn
     const button=event.target.closest('[data-tree-node]');
     if (!button || !container.contains(button)) return;
     const node=navigable.get(button.dataset.treeNode);
-    if (!root?.gameMode || !node?.isAnalysis || node.onGameLine) return;
+    const deleteAnalysis=!!root?.gameMode && !!node?.isAnalysis && !node.onGameLine;
+    const deleteOpening=!root?.gameMode && !!node?.isOpening;
+    if (!deleteAnalysis && !deleteOpening) return;
     event.preventDefault();closeMenu();
     menuTrigger=button;
     menu=document.createElement('button');
     menu.type='button';
-    menu.textContent='Delete analysis from this move';
-    menu.setAttribute('aria-label',`Delete analysis from ${node.san} and its continuations`);
+    menu.textContent=deleteAnalysis?'Delete analysis from this move':'Delete opening from this move';
+    menu.setAttribute('aria-label',`Delete ${deleteAnalysis?'analysis':'opening moves'} from ${node.san} and its continuations`);
     menu.style.cssText='background:#332b2b;color:#ffe3dd;border:1px solid #ad756c;border-radius:4px;padding:6px 9px;font-size:12px;';
     const moves=(node.moves||[]).slice();
     menu.addEventListener('click',event=>{
       event.stopPropagation();
-      if (globalThis.confirm('Delete this analysis move and all its continuations? Notes and board markings will be kept.')) {
-        closeMenu();onDeleteAnalysis(moves);
+      const message=deleteAnalysis
+        ?'Delete this analysis move and all its continuations? Notes and board markings will be kept.'
+        :'Delete this opening move and all its continuations? Folder records, notes, games, and board markings will be kept.';
+      if (globalThis.confirm(message)) {
+        closeMenu();
+        if(deleteAnalysis)onDeleteAnalysis(moves);
+        else onDeleteOpening({moves,folderIds:(root.openingFolderIds||[]).slice()});
       } else closeMenu(true);
     });
     button.after(menu);menu.focus();

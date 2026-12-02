@@ -1,5 +1,39 @@
-import { parseLine } from './library.js';
+import { formatLine, parseLine } from './library.js';
 import { matchOpening } from './opening-match.js';
+
+const isMovePrefix = (prefix, moves) => prefix.length <= moves.length && prefix.every((move, index) => move === moves[index]);
+
+/** Remove a saved opening branch while retaining its folders and other records. */
+export function deleteOpeningContinuation(folders, folderIds, prefix) {
+  if (!Array.isArray(folders) || !Array.isArray(folderIds) || !folderIds.length) return {ok:false,error:'Opening repertoire unavailable.'};
+  if (!Array.isArray(prefix) || !prefix.length || !prefix.every(move => typeof move === 'string' && move.length)) return {ok:false,error:'The opening move line is invalid.'};
+  const ids = new Set(folderIds);
+  const targets = folders.filter(folder => ids.has(folder?.id));
+  if (targets.length !== ids.size) return {ok:false,error:'Opening folder not found.'};
+  if (targets.some(folder => folder.openingVariations !== undefined && !Array.isArray(folder.openingVariations))) {
+    return {ok:false,error:'Saved opening lines could not be read; the original data was preserved.'};
+  }
+  const parentLine = prefix.slice(0, -1);
+  let changed = false;
+  for (const folder of targets) {
+    const parsed = parseLine(folder.line || '');
+    if (parsed.ok && isMovePrefix(prefix, parsed.moves)) {
+      folder.line = parentLine.length ? formatLine(parentLine) : '';
+      changed = true;
+    }
+    if (!Array.isArray(folder.openingVariations)) continue;
+    for (let index = folder.openingVariations.length - 1; index >= 0; index--) {
+      const entry = folder.openingVariations[index];
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry) || !Array.isArray(entry.moves) || !entry.moves.every(move => typeof move === 'string' && move.length)) continue;
+      const line = parseLine(formatLine(entry.moves));
+      if (!line.ok || !isMovePrefix(prefix, line.moves)) continue;
+      if (Object.keys(entry).every(key => key === 'moves')) folder.openingVariations.splice(index, 1);
+      else entry.moves = parentLine.slice();
+      changed = true;
+    }
+  }
+  return {ok:true,changed};
+}
 
 /** Inspect a folder and every nested child before asking the user to delete it. */
 export function inspectFolderDeletion(folders, folderId) {

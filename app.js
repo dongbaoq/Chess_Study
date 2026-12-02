@@ -6,10 +6,10 @@ import { matchOpening } from './opening-match.js';
 import { createBoardDrag } from './drag.js?v=board-22';
 import { createSyncController } from './sync.js?v=cloud-sync-27';
 import { createCloudSync } from './cloud-sync.js?v=cloud-sync-27';
-import { inspectFolderDeletion, deleteFolder, deleteGame, moveGame, matchGameFolder } from './library-actions.js';
+import { inspectFolderDeletion, deleteFolder, deleteGame, moveGame, matchGameFolder, deleteOpeningContinuation } from './library-actions.js';
 import { createStudyNotes } from './study-notes.js?v=theory-12';
-import { buildMoveTree } from './move-tree.js?v=opening-notes-12';
-import { createMoveTreeView } from './move-tree-view.js?v=note-markers-22';
+import { buildMoveTree } from './move-tree.js?v=opening-notes-13';
+import { createMoveTreeView } from './move-tree-view.js?v=opening-delete-23';
 import { MOVE_SYMBOL_LABELS, readMoveSymbols, setMoveSymbol, renderBoardMoveSymbol } from './move-symbols.js?v=icons-18';
 import { getAnalysisVariations, saveAnalysisVariation, deleteAnalysisVariation } from './analysis-variations.js';
 import { parseGameResult, resultAtPosition, resultLabel, getResultSides } from './game-result.js?v=game-results-19';
@@ -66,7 +66,7 @@ const currentFolder=()=>folders.find(f=>f.id===folderId&&f.side===side)||null;
 const gameOwner=()=>folders.find(f=>f.id===gameOwnerId&&f.side===side)||null;
 const currentGame=()=>gameOwner()?.games.find(g=>g.id===gameId)||null;
 const save=()=>{const result=saveLibrary(storage,folders);if(!result.ok){showStorageFailure(result.error.message);return false}hasUserData=true;setStored('opening-notebook-user-data-v1','1');syncController?.markChanged();return true};
-const moveView=createMoveTreeView({container:$('#moveTree'),onNavigate:navigateTreeMove,onDeleteAnalysis:removeAnalysis});
+const moveView=createMoveTreeView({container:$('#moveTree'),onNavigate:navigateTreeMove,onDeleteAnalysis:removeAnalysis,onDeleteOpening:removeOpeningContinuation});
 const studyNotes=createStudyNotes({container:$('#studyNotes'),onChange:()=>{save();renderMoveExplorer()},onJump:go,getSaveStatus:()=>storageFailure});
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.classList.remove('show'),3200)}
 function setPosition(text,end=true){const next=new ChessGame();if(!next.load(text||'')){toast(next.error);return false} engine=next;if(end)engine.go(engine.moves.length);selected=null;return true;}
@@ -272,6 +272,7 @@ function stepLast(){
 }
 function navigateTreeMove(node){const prefix=node.moves||[],game=currentGame(),gameMoves=originalGameMoves(),recorded=!!game&&startsWithMoves(gameMoves,prefix);if(startsWithMoves(engine.moves,prefix)&&(!recorded||(engine.moves.length===gameMoves.length&&startsWithMoves(gameMoves,engine.moves)))){go(prefix.length);return}let line=recorded?gameMoves:null;if(!line&&!game){const candidates=folders.filter(f=>f.side===side).map(f=>({f,parsed:parseLine(f.line||'')})).filter(c=>c.parsed.ok&&startsWithMoves(c.parsed.moves,prefix));const preferred=candidates.find(c=>c.f.id===folderId&&c.parsed.moves.length>prefix.length);line=(preferred||candidates.sort((a,b)=>b.parsed.moves.length-a.parsed.moves.length)[0])?.parsed.moves||null;}if(!line)line=prefix;const next=new ChessGame();if(!next.load(formatLine(line))){toast(next.error);return}engine=next;engine.go(prefix.length);selected=null;updateMatch();renderBoard();renderContext()}
 function removeAnalysis(prefix){const game=currentGame();if(!game||!prefix.length||startsWithMoves(originalGameMoves(),prefix))return;if(!saveCheckpoint())return;const before=captureLibraryState();const result=deleteAnalysisVariation(game,prefix);if(!result.ok){showStorageFailure(result.error);return}if(!result.changed)return;if(startsWithMoves(engine.moves,prefix)){const parent=engine.moves.slice(0,Math.min(engine.index,prefix.length-1));const next=new ChessGame();if(next.load(formatLine(parent))){engine=next;engine.go(parent.length);selected=null}}const saved=save();if(!saved)restoreLibraryState(before);updateMatch();render();toast(saved?'Analysis moves deleted':'Changes not saved; export a backup')}
+function removeOpeningContinuation({moves,folderIds}){if(gameId||!moves?.length||storageBlocked)return;if(!saveCheckpoint())return;const before=captureLibraryState();const result=deleteOpeningContinuation(folders,folderIds,moves);if(!result.ok){showStorageFailure(result.error);return}if(!result.changed)return;if(startsWithMoves(engine.moves,moves)){const parent=moves.slice(0,-1),next=new ChessGame();if(next.load(formatLine(parent))){engine=next;engine.go(parent.length);selected=null}}const saved=save();if(!saved)restoreLibraryState(before);updateMatch();render();toast(saved?'Opening moves deleted':'Changes not saved; export a backup')}
 $('#returnGame').onclick=()=>{const moves=originalGameMoves();let common=0;while(common<engine.index&&common<moves.length&&engine.moves[common]===moves[common])common++;const next=new ChessGame();if(!next.load(formatLine(moves))){toast(next.error);return}engine=next;engine.go(common);selected=null;updateMatch();renderBoard();renderContext()};
 function render(){renderBoard();renderContext()}
 function modal(title,body,submit){$('#modalTitle').textContent=title;$('#modalForm').innerHTML=body;$('#modalForm').onsubmit=e=>{e.preventDefault();submit(new FormData(e.target))};$('#modal').showModal();$('.cancel').onclick=()=>$('#modal').close()}

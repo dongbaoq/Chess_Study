@@ -43,7 +43,8 @@ export function buildMoveTree({folders = [], side = 'white', folderId = null, mo
     }
   }
   const root = {san:null, ply:0, moves:[], children:[], folders:[], blunders:[], gameMode};
-  function add(sequence) {
+  if (!gameMode) root.openingFolderIds = family.map(folder => folder.id);
+  function add(sequence, isOpening = false) {
     let current = root;
     for (const san of sequence) {
       let child = current.children.find(entry => entry.san === san);
@@ -51,6 +52,7 @@ export function buildMoveTree({folders = [], side = 'white', folderId = null, mo
         child = {san, ply:current.ply + 1, moves:[...current.moves,san], children:[], folders:[], blunders:[]};
         current.children.push(child);
       }
+      if (isOpening) child.isOpening = true;
       current = child;
     }
     return current;
@@ -67,8 +69,8 @@ export function buildMoveTree({folders = [], side = 'white', folderId = null, mo
   for (const folder of gameMode ? [] : family) {
     const parsed = parsedFolderLine(folder);
     if (!parsed.ok) continue;
-    const endpoint = add(parsed.moves);
-    for (const variation of getOpeningVariations(folder)) add(variation);
+    const endpoint = add(parsed.moves, true);
+    for (const variation of getOpeningVariations(folder)) add(variation, true);
     const note=folder.note??[folder.idea,folder.plan].filter(Boolean).join('\n\n');
     endpoint.folders.push({id:folder.id, name:folder.name, side:folder.side, hasNote:!!note});
     if (!Array.isArray(folder.blunders)) continue;
